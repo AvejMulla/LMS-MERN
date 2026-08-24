@@ -290,6 +290,37 @@ function AuthPage({ mode = 'login' }) {
   );
 }
 
+function ProtectedRoute({ children, roles }) {
+  const navigate = useNavigate();
+  const token = localStorage.getItem('lms_token');
+  const user = JSON.parse(localStorage.getItem('lms_user') || '{}');
+
+  useEffect(() => {
+    if (!token || (roles && !roles.includes(user.role))) navigate('/login', { replace: true });
+  }, [navigate, roles, token, user.role]);
+
+  if (!token || (roles && !roles.includes(user.role))) return null;
+  return children;
+}
+
+function Navigation() {
+  const navigate = useNavigate();
+  const user = JSON.parse(localStorage.getItem('lms_user') || '{}');
+  const logout = () => {
+    localStorage.removeItem('lms_token');
+    localStorage.removeItem('lms_user');
+    navigate('/login');
+  };
+
+  return (
+    <header className="site-header dashboard-nav">
+      <Link to="/" className="brand"><span className="brand-badge">L</span><span>LMS Pro</span></Link>
+      <nav className="site-nav"><Link to="/dashboard">Dashboard</Link><Link to="/#courses">Courses</Link></nav>
+      <div className="header-actions"><span className="user-chip">{user.name || user.role}</span><button className="secondary-btn" type="button" onClick={logout}>Logout</button></div>
+    </header>
+  );
+}
+
 function CoursePage() {
   const { courseId } = useParams();
   const navigate = useNavigate();
@@ -400,6 +431,7 @@ function CoursePage() {
 function DashboardPage() {
   const location = useLocation();
   const [enrollments, setEnrollments] = useState([]);
+  const [adminStats, setAdminStats] = useState(null);
   const [message, setMessage] = useState(location.state?.message || '');
   const [showCourseForm, setShowCourseForm] = useState(false);
   const [courseForm, setCourseForm] = useState({
@@ -424,6 +456,10 @@ function DashboardPage() {
       try {
         const response = await axios.get(`${API_BASE}/enrollments/my-enrollments`, getAuthConfig());
         if (active) setEnrollments(response.data);
+        if (currentUser.role === 'admin') {
+          const statsResponse = await axios.get(`${API_BASE}/admin/dashboard`, getAuthConfig());
+          if (active) setAdminStats(statsResponse.data);
+        }
       } catch (error) {
         if (active) setMessage(error.response?.data?.message || 'Unable to load your enrollments');
       }
@@ -462,11 +498,16 @@ function DashboardPage() {
     }
   };
 
-  const statsCards = [
-    { label: 'Total Students', value: '2450' },
-    { label: 'Courses', value: '84' },
-    { label: 'Enrollments', value: '4200' },
-    { label: 'Active Users', value: '78%' },
+  const statsCards = adminStats ? [
+    { label: 'Total Students', value: adminStats.students },
+    { label: 'Instructors', value: adminStats.instructors },
+    { label: 'Courses', value: adminStats.courses },
+    { label: 'Enrollments', value: adminStats.enrollments },
+    { label: 'Active Users', value: adminStats.activeUsers },
+  ] : [
+    { label: 'My Courses', value: enrollments.length },
+    { label: 'Learning Progress', value: `${Math.round(enrollments.reduce((total, item) => total + (item.progress || 0), 0) / Math.max(enrollments.length, 1))}%` },
+    { label: 'Completed Courses', value: enrollments.filter((item) => item.completed).length },
   ];
 
   const rows = [
@@ -478,6 +519,7 @@ function DashboardPage() {
 
   return (
     <div className="dashboard-shell">
+      <Navigation />
       <div className="dashboard-header">
         <div>
           <span className="section-label">{currentUser.role || 'Student'} dashboard</span>
@@ -548,6 +590,14 @@ function DashboardPage() {
         ))}
       </div>
 
+      {adminStats?.recentRegistrations?.length > 0 && <div className="table-card">
+        <h3>Recent registrations</h3>
+        <table>
+          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead>
+          <tbody>{adminStats.recentRegistrations.map((user) => <tr key={user._id}><td>{user.name}</td><td>{user.email}</td><td>{user.role}</td><td>{user.isActive ? 'Active' : 'Inactive'}</td></tr>)}</tbody>
+        </table>
+      </div>}
+
       <div className="table-card">
         <table>
           <thead>
@@ -579,7 +629,7 @@ function App() {
       <Route path="/login" element={<AuthPage mode="login" />} />
       <Route path="/register" element={<AuthPage mode="register" />} />
       <Route path="/course/:courseId" element={<CoursePage />} />
-      <Route path="/dashboard" element={<DashboardPage />} />
+      <Route path="/dashboard" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
     </Routes>
   );
 }
